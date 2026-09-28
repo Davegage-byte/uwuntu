@@ -21,7 +21,7 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.WindowManager;
+import android.view.WindowManager;\nimport android.view.WindowInsets;\nimport android.view.WindowInsetsController;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -163,8 +163,8 @@ public class OverlayService extends Service {
             return true;
         });
 
-        int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        // Focusable, damit dieses Overlay-Fenster die Systemleisten in den Immersive-Modus schalten kann.
+        int flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN;
         if (prefs.getBoolean(MainActivity.KEY_KEEP_AWAKE, false)) {
@@ -178,11 +178,34 @@ public class OverlayService extends Service {
                 flags,
                 PixelFormat.OPAQUE);
         saverParams.gravity = Gravity.TOP | Gravity.START;
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            saverParams.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        }
         saverParams.setTitle("HomeLight Screensaver");
+
+        saverView.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
 
         try {
             windowManager.addView(saverView, saverParams);
             saverVisible = true;
+
+            // Android 11+: zusätzlich die moderne Insets-API verwenden.
+            saverView.post(() -> {
+                if (android.os.Build.VERSION.SDK_INT >= 30 && saverView != null) {
+                    WindowInsetsController controller = saverView.getWindowInsetsController();
+                    if (controller != null) {
+                        controller.setSystemBarsBehavior(
+                                WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                        controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    }
+                }
+            });
         } catch (Exception e) {
             saverView = null;
             saverParams = null;
@@ -298,7 +321,7 @@ public class OverlayService extends Service {
             setBackgroundColor(Color.BLACK);
             paint.setColor(Color.rgb(235, 235, 235));
             paint.setTextAlign(Paint.Align.CENTER);
-            paint.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
+            paint.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         }
 
         @Override

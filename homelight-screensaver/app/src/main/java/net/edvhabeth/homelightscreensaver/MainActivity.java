@@ -110,7 +110,7 @@ public class MainActivity extends Activity {
         root.addView(stopButton, matchWrap(0, dp(14)));
 
         TextView note = new TextView(this);
-        note.setText("Testversion 0.1.0 • Standard: 60 Sekunden");
+        note.setText("Testversion 0.1.1 • Standard: 60 Sekunden");
         note.setTextSize(13);
         note.setTextColor(Color.GRAY);
         root.addView(note, matchWrap(0, 0));
