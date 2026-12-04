@@ -16,14 +16,17 @@ echo "============================================================"
 FORCE_UPDATE_SCRIPT="$HOME/.local/bin/uwuntu-force-update.sh"
 KIOSK_SELF="$HOME/.local/bin/start-kiosk-apps.sh"
 
-# Die Wartung ist auf persistente Uwuntu-Live-Sitzungen beschränkt.
+# Die Wartung ist auf Uwuntu-Live-Sitzungen mit Overlay beschränkt.
 DOWNLOADS_MAINTENANCE_ELIGIBLE=0
 if [ -f "$HOME/.local/share/uwuntu/runtime-manifest.json" ] && [ -x "$KIOSK_SELF" ]; then
     DOWNLOADS_MAINTENANCE_ELIGIBLE=1
 fi
 
 cleanup_diagnostic_downloads() {
-    [ "$DOWNLOADS_MAINTENANCE_ELIGIBLE" -eq 1 ] || return 0
+    if [ "$DOWNLOADS_MAINTENANCE_ELIGIBLE" -ne 1 ]; then
+        echo "Downloads-Wartung: keine installierte Uwuntu-Runtime erkannt."
+        return 0
+    fi
     python3 <<'PY'
 import os
 import re
@@ -74,8 +77,9 @@ def main():
     with open('/proc/cmdline', encoding='utf-8') as handle:
         boot_args = handle.read().split()
     mounts = list(mount_entries())
-    if 'persistent' not in boot_args or (Path('/'), 'overlay') not in mounts:
-        print('Downloads-Wartung: keine persistente Live-Sitzung erkannt.')
+    casper_boot = any(arg.startswith('BOOT_IMAGE=/casper/') for arg in boot_args)
+    if not ('persistent' in boot_args or casper_boot) or (Path('/'), 'overlay') not in mounts:
+        print('Downloads-Wartung: keine Uwuntu-Live-Sitzung erkannt.')
         return
     count = clean_downloads(home, mounts)
     print(f'Downloads-Wartung: {count} Einträge direkt entfernt.')
