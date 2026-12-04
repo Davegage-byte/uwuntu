@@ -16,6 +16,78 @@ echo "============================================================"
 FORCE_UPDATE_SCRIPT="$HOME/.local/bin/uwuntu-force-update.sh"
 KIOSK_SELF="$HOME/.local/bin/start-kiosk-apps.sh"
 
+# Die Wartung ist auf persistente Uwuntu-Live-Sitzungen beschränkt.
+DOWNLOADS_MAINTENANCE_ELIGIBLE=0
+if [ -f "$HOME/.local/share/uwuntu/runtime-manifest.json" ] && [ -x "$KIOSK_SELF" ]; then
+    DOWNLOADS_MAINTENANCE_ELIGIBLE=1
+fi
+
+cleanup_diagnostic_downloads() {
+    [ "$DOWNLOADS_MAINTENANCE_ELIGIBLE" -eq 1 ] || return 0
+    python3 <<'PY'
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+
+def mount_entries():
+    with open('/proc/self/mountinfo', encoding='utf-8') as handle:
+        for line in handle:
+            left, right = line.rstrip('\n').split(' - ', 1)
+            target = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m.group(1), 8)), left.split()[4])
+            yield Path(target), right.split()[0]
+
+
+def clean_downloads(home, mounts):
+    target = home / 'Downloads'
+    if home.resolve() != home or target.resolve() != target:
+        raise ValueError('symbolischer oder umgeleiteter Pfad')
+    if not target.exists():
+        return 0
+    if any(path == target or target in path.parents for path, _ in mounts):
+        raise ValueError('eingehängtes Dateisystem im Downloads-Ordner')
+    if sys.version_info < (3, 11) or not shutil.rmtree.avoids_symlink_attacks:
+        raise ValueError('sichere Verzeichnisbereinigung nicht verfügbar')
+    fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if os.fstat(fd).st_uid != os.getuid():
+            raise ValueError('Downloads gehört einem anderen Benutzer')
+        with os.scandir(fd) as entries:
+            items = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
+        for name, is_dir in items:
+            if is_dir:
+                shutil.rmtree(name, dir_fd=fd)
+            else:
+                os.unlink(name, dir_fd=fd)
+        return len(items)
+    finally:
+        os.close(fd)
+
+
+def main():
+    home = Path(os.environ.get('HOME', ''))
+    if os.getuid() == 0 or home != Path('/home/ubuntu'):
+        print('Downloads-Wartung: keine Uwuntu-Live-Benutzerumgebung.')
+        return
+    with open('/proc/cmdline', encoding='utf-8') as handle:
+        boot_args = handle.read().split()
+    mounts = list(mount_entries())
+    if 'persistent' not in boot_args or (Path('/'), 'overlay') not in mounts:
+        print('Downloads-Wartung: keine persistente Live-Sitzung erkannt.')
+        return
+    count = clean_downloads(home, mounts)
+    print(f'Downloads-Wartung: {count} Einträge direkt entfernt.')
+
+
+try:
+    main()
+except (OSError, ValueError) as exc:
+    print(f'WARNUNG: Downloads-Wartung übersprungen oder unvollständig: {exc}')
+PY
+}
+
 startup_network_may_reach_github() {
     # Direkt nach dem GNOME-Login ist NetworkManager oft noch einige Sekunden
     # bei "none", "limited", "portal" oder "unknown", obwohl WLAN/LAN gleich
@@ -268,6 +340,12 @@ PY
 
 run_startup_update_preflight
 STARTUP_UPDATE_RC=$?
+
+# Test-Sperre bleibt nichtdestruktiv; nach einem Update übernimmt der neue Launcher.
+case "$STARTUP_UPDATE_RC" in
+    10|42) ;;
+    *) cleanup_diagnostic_downloads ;;
+esac
 
 show_test_revoked_screen() {
     python3 <<'PY'
