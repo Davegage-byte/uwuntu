@@ -79,8 +79,8 @@ final class JellyfinDisplay {
     private final RectF clockHit = new RectF();
     private boolean mediaClockVisible;
     private static final String KEY_SHOW_PROGRESS = "jellyfin_show_progress";
-    private int vignetteW, vignetteH;
-    private Shader vignetteX, vignetteY;
+    private Bitmap vignetteMask;
+    private final RectF vignetteBounds=new RectF();
 
     boolean isClockHit(float x,float y) {
         return mediaClockVisible && clockHit.contains(x,y);
@@ -90,17 +90,27 @@ final class JellyfinDisplay {
     }
 
     private void drawVignette(Canvas c,int w,int h) {
-        if(vignetteX==null||w!=vignetteW||h!=vignetteH) {
-            vignetteW=w;vignetteH=h;
-            int[] colors={Color.BLACK,0x99000000,0x29000000,Color.TRANSPARENT,Color.TRANSPARENT,0x29000000,0x99000000,Color.BLACK};
-            float[] stops={0f,.045f,.12f,.25f,.75f,.88f,.955f,1f};
-            vignetteX=new LinearGradient(0,0,w,0,colors,stops,Shader.TileMode.CLAMP);
-            vignetteY=new LinearGradient(0,0,0,h,colors,stops,Shader.TileMode.CLAMP);
+        if(vignetteMask==null) {
+            // A cached superellipse alpha mask: flatter sides than an ellipse,
+            // smoothly rounded corners, and completely black outer edges.
+            final int n=256;
+            int[] pixels=new int[n*n];
+            for(int y=0;y<n;y++) {
+                double ny=Math.abs(2.0*y/(n-1)-1.0);
+                double y4=ny*ny*ny*ny;
+                for(int x=0;x<n;x++) {
+                    double nx=Math.abs(2.0*x/(n-1)-1.0);
+                    double r=Math.sqrt(Math.sqrt(nx*nx*nx*nx+y4));
+                    double t=Math.max(0.0,Math.min(1.0,(r-.58)/.42));
+                    double smooth=t*t*(3.0-2.0*t);
+                    pixels[y*n+x]=((int)Math.round(255.0*smooth))<<24;
+                }
+            }
+            vignetteMask=Bitmap.createBitmap(pixels,n,n,Bitmap.Config.ARGB_8888);
         }
-        p.setColor(Color.BLACK);
-        p.setShader(vignetteX);c.drawRect(0,0,w,h,p);
-        p.setShader(vignetteY);c.drawRect(0,0,w,h,p);
-        p.setShader(null);
+        vignetteBounds.set(0,0,w,h);
+        p.setShader(null);p.setColor(Color.BLACK);
+        c.drawBitmap(vignetteMask,null,vignetteBounds,p);
     }
     private final SimpleDateFormat clockFormat = new SimpleDateFormat("HH:mm", Locale.getDefault());
     private static final class Frame {
