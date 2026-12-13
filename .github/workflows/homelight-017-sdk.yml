@@ -1,0 +1,54 @@
+name: HomeLight Screensaver 0.1.7 SDK build
+on:
+  push:
+    branches: [chatgpt-homelight-media-017]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: homelight-screensaver
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test episode titles
+        run: |
+          set -euxo pipefail
+          mkdir -p out/tests
+          javac -encoding UTF-8 -d out/tests app/src/main/java/net/edvhabeth/homelightscreensaver/EpisodeTitles.java app/src/test/java/net/edvhabeth/homelightscreensaver/EpisodeTitlesTest.java
+          java -cp out/tests net.edvhabeth.homelightscreensaver.EpisodeTitlesTest
+      - name: Compile Android APK without Gradle or Maven
+        run: |
+          set -euxo pipefail
+          SDK="${ANDROID_HOME:?}"
+          BT="$SDK/build-tools/35.0.0"
+          API="$SDK/platforms/android-35/android.jar"
+          test -f "$API"
+          test -x "$BT/aapt2"
+          test -x "$BT/d8"
+          mkdir -p out/classes out/dex
+          sed 's/<manifest xmlns:android=/<manifest package="net.edvhabeth.homelightscreensaver" xmlns:android=/' app/src/main/AndroidManifest.xml > out/AndroidManifest.xml
+          "$BT/aapt2" compile --dir app/src/main/res -o out/resources.zip
+          "$BT/aapt2" link -I "$API" --manifest out/AndroidManifest.xml --min-sdk-version 26 --target-sdk-version 33 --version-code 8 --version-name 0.1.7 -o out/unsigned.apk out/resources.zip
+          find app/src/main/java -name '*.java' -print > out/sources.txt
+          javac -encoding UTF-8 -source 8 -target 8 -classpath "$API" -d out/classes @out/sources.txt
+          jar cf out/classes.jar -C out/classes .
+          "$BT/d8" --min-api 26 --lib "$API" --output out/dex out/classes.jar
+          (cd out/dex && zip -0 ../unsigned.apk classes*.dex)
+          "$BT/zipalign" -f -p 4 out/unsigned.apk out/aligned.apk
+          keytool -genkeypair -keystore out/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          "$BT/apksigner" sign --ks out/debug.keystore --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out HomeLight-Screensaver-0.1.7.apk out/aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs HomeLight-Screensaver-0.1.7.apk
+          "$BT/aapt2" dump badging HomeLight-Screensaver-0.1.7.apk
+          unzip -t HomeLight-Screensaver-0.1.7.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomeLight-Screensaver-0.1.7
+          path: homelight-screensaver/HomeLight-Screensaver-0.1.7.apk
+          if-no-files-found: error
