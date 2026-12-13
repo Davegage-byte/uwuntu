@@ -316,6 +316,7 @@ public class OverlayService extends Service {
 
     private class ScreenSaverView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+        private JellyfinDisplay media;
         private final SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm", Locale.getDefault());
 
         ScreenSaverView() {
@@ -327,12 +328,31 @@ public class OverlayService extends Service {
         }
 
         @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            media = new JellyfinDisplay(prefs);
+            media.start();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (media != null) media.close();
+            media = null;
+            super.onDetachedFromWindow();
+        }
+
+        @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             int w = getWidth();
             int h = getHeight();
             if (w <= 0 || h <= 0) {
                 postInvalidateDelayed(50);
+                return;
+            }
+
+            if (media != null && media.draw(canvas, w, h)) {
+                postInvalidateDelayed(250);
                 return;
             }
 

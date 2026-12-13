@@ -1,6 +1,10 @@
 package net.edvhabeth.homelightscreensaver;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.widget.EditText;
+import android.widget.ScrollView;
+import android.text.InputType;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -109,15 +113,64 @@ public class MainActivity extends Activity {
         });
         root.addView(stopButton, matchWrap(0, dp(14)));
 
+        Button mediaButton = new Button(this);
+        mediaButton.setText("Home Assistant / Jellyfin einrichten");
+        mediaButton.setOnClickListener(v -> configureMedia());
+        root.addView(mediaButton, matchWrap(0, dp(12)));
+
         TextView note = new TextView(this);
-        note.setText("Testversion 0.1.1 • Standard: 60 Sekunden");
+        note.setText("Version 0.1.2 • Jellyfin • Standard: 60 Sekunden");
         note.setTextSize(13);
         note.setTextColor(Color.GRAY);
         root.addView(note, matchWrap(0, 0));
 
-        setContentView(root);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(root);
+        setContentView(scroll);
         bindListeners();
         loadUiFromPrefs();
+    }
+
+    private void configureMedia() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(12), dp(20), dp(8));
+        EditText url = new EditText(this);
+        url.setSingleLine(true);
+        url.setHint("https://homeassistant.example");
+        url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        url.setText(prefs.getString("ha_url", ""));
+        form.addView(url);
+        EditText token = new EditText(this);
+        token.setSingleLine(true);
+        token.setHint("Home Assistant Langzeit-Token");
+        token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        token.setText(prefs.getString("ha_token", ""));
+        form.addView(token);
+        TextView info = new TextView(this);
+        info.setText("Nur auf diesem Gerät gespeichert. HTTPS empfohlen; HTTP ausschließlich im vertrauenswürdigen Heimnetz verwenden. Ohne Verbindung bleibt die Uhr aktiv.");
+        form.addView(info);
+        new AlertDialog.Builder(this).setTitle("Jellyfin auf Davegage Shield")
+            .setView(form).setNegativeButton("Abbrechen", null)
+            .setNeutralButton("Deaktivieren", (d,w) -> {
+                prefs.edit().remove("ha_url").remove("ha_token").apply();
+                refreshService();
+            }).setPositiveButton("Speichern", (d,w) -> {
+                String u = url.getText().toString().trim().replaceAll("/+$", "");
+                String t = token.getText().toString().trim();
+                try {
+                    java.net.URI parsed = new java.net.URI(u);
+                    if (!("http".equalsIgnoreCase(parsed.getScheme()) || "https".equalsIgnoreCase(parsed.getScheme()))
+                        || parsed.getHost() == null || parsed.getUserInfo() != null
+                        || parsed.getQuery() != null || parsed.getFragment() != null || t.isEmpty())
+                        throw new IllegalArgumentException();
+                    prefs.edit().putString("ha_url", u).putString("ha_token", t).apply();
+                    refreshService();
+                    Toast.makeText(this, "Gespeichert – beim nächsten Screensaver-Aufruf aktiv", Toast.LENGTH_LONG).show();
+                } catch (Exception ex) {
+                    Toast.makeText(this, "Bitte gültige HA-Adresse und Token eingeben", Toast.LENGTH_LONG).show();
+                }
+            }).show();
     }
 
     private void bindListeners() {
