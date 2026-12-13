@@ -158,11 +158,8 @@ public class OverlayService extends Service {
         saverView = new ScreenSaverView();
         saverView.setClickable(true);
         saverView.setOnTouchListener((v, event) -> {
-            // Die komplette erste Geste bleibt im Overlay. Erst nach ACTION_UP wird es entfernt.
-            if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                handler.post(this::hideScreensaver);
-            }
-            return true;
+            // A tap on the visible media clock toggles progress; other touches wake as before.
+            return ((ScreenSaverView)v).handleSaverTouch(event);
         });
 
         // Focusable, damit dieses Overlay-Fenster die Systemleisten in den Immersive-Modus schalten kann.
