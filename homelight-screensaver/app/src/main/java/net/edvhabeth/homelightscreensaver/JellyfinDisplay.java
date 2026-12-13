@@ -76,6 +76,32 @@ final class JellyfinDisplay {
     private Bitmap cachedBitmap;
     private int cachedColor = Color.rgb(125,170,205);
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final RectF clockHit = new RectF();
+    private boolean mediaClockVisible;
+    private static final String KEY_SHOW_PROGRESS = "jellyfin_show_progress";
+    private int vignetteW, vignetteH;
+    private Shader vignetteX, vignetteY;
+
+    boolean isClockHit(float x,float y) {
+        return mediaClockVisible && clockHit.contains(x,y);
+    }
+    void toggleProgress() {
+        prefs.edit().putBoolean(KEY_SHOW_PROGRESS,!prefs.getBoolean(KEY_SHOW_PROGRESS,true)).apply();
+    }
+
+    private void drawVignette(Canvas c,int w,int h) {
+        if(vignetteX==null||w!=vignetteW||h!=vignetteH) {
+            vignetteW=w;vignetteH=h;
+            int[] colors={Color.BLACK,0x99000000,0x29000000,Color.TRANSPARENT,Color.TRANSPARENT,0x29000000,0x99000000,Color.BLACK};
+            float[] stops={0f,.045f,.12f,.25f,.75f,.88f,.955f,1f};
+            vignetteX=new LinearGradient(0,0,w,0,colors,stops,Shader.TileMode.CLAMP);
+            vignetteY=new LinearGradient(0,0,0,h,colors,stops,Shader.TileMode.CLAMP);
+        }
+        p.setColor(Color.BLACK);
+        p.setShader(vignetteX);c.drawRect(0,0,w,h,p);
+        p.setShader(vignetteY);c.drawRect(0,0,w,h,p);
+        p.setShader(null);
+    }
     private final SimpleDateFormat clockFormat = new SimpleDateFormat("HH:mm", Locale.getDefault());
     private static final class Frame {
         final String title, sub, episode;
@@ -117,7 +143,7 @@ final class JellyfinDisplay {
             else {
                 if(a.has("media_season")&&!a.isNull("media_season")) sub="Staffel "+a.optString("media_season");
                 if(a.has("media_episode")&&!a.isNull("media_episode")) sub+=(sub.isEmpty()?"":"  ·  ")+"Folge "+a.optString("media_episode");
-                episode=item;
+                episode=EpisodeTitles.clean(title,item);
             }
             if(title.isEmpty()||"null".equals(title)) {markMissing();return;}
             String path=a.optString("entity_picture","");
@@ -260,6 +286,7 @@ final class JellyfinDisplay {
             transitionStart=now;
         }
         float alpha=alphaAt(now);
+        mediaClockVisible=show&&alpha>=.5f;
         if(alpha<=0f&&targetAlpha==0f) {
             displayed=null;
             return 50L;
@@ -289,18 +316,24 @@ final class JellyfinDisplay {
             p.setShader(new LinearGradient(0,0,w,h,Color.BLACK,dark,Shader.TileMode.CLAMP));
             c.drawRect(0,0,w,h,p);p.setShader(null);
         }
+        drawVignette(c,w,h);
         float pad=size*.055f;
         p.setShader(null);p.setColor(Color.WHITE);
         p.setTextAlign(Paint.Align.RIGHT);
         p.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));
         p.setTextSize(size*.095f);
         p.setShadowLayer(5,0,2,Color.BLACK);
-        c.drawText(clockFormat.format(new Date()),w-pad,pad-p.ascent(),p);
+        String clock=clockFormat.format(new Date());
+        float baseline=pad-p.ascent();
+        clockHit.set(Math.max(0,w-pad-p.measureText(clock)-size*.035f),0,w,baseline+p.descent()+size*.035f);
+        c.drawText(clock,w-pad,baseline,p);
         p.clearShadowLayer();
 
         boolean hasEpisode=!f.episode.isEmpty();
         float cx=w/2f, max=w*.92f;
+        boolean showProgress=f.duration>0&&prefs.getBoolean(KEY_SHOW_PROGRESS,true);
         float statusY=h/2f-(hasEpisode?.25f:.185f)*size;
+        if(!showProgress)statusY+=size*.07f;
         text(c,f.paused?"PAUSIERT  ·  JELLYFIN":"WIEDERGABE  ·  JELLYFIN",cx,statusY,max,size*.044f,Color.WHITE,true);
         float titleY=statusY+size*.165f;
         text(c,f.title,cx,titleY,max,size*.148f,f.accent,true);
@@ -313,7 +346,7 @@ final class JellyfinDisplay {
             lastY+=size*.105f;
             text(c,f.episode,cx,lastY,max,size*.085f,Color.WHITE,true);
         }
-        if(f.duration>0) {
+        if(showProgress) {
             float width=Math.min(w*.78f,size*1.6f),left=cx-width/2,right=cx+width/2;
             float y=lastY+size*.078f;
             double pos=f.position+(f.paused?0:Math.max(0,(freezeAt>=0?freezeAt:now)-f.received)/1000.0);
