@@ -9,6 +9,8 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
 import java.util.Locale;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 
 final class JellyfinDisplay {
     private static final String[] ENTITIES = {"media_player.davegage_shield_6", "media_player.davegage_shield_7"};
@@ -19,6 +21,7 @@ final class JellyfinDisplay {
     private Bitmap cachedBitmap;
     private int cachedColor = Color.rgb(125,170,205);
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final SimpleDateFormat clockFormat = new SimpleDateFormat("HH:mm", Locale.getDefault());
     private static final class Frame {
         final String title, sub, episode;
         final boolean paused;
@@ -36,7 +39,7 @@ final class JellyfinDisplay {
     void start() { worker.scheduleWithFixedDelay(this::poll,0,3,TimeUnit.SECONDS); }
     void close() { worker.shutdownNow(); frame=null; }
     private void poll() {
-        String base=prefs.getString("ha_url","");
+        String base=prefs.getString("ha_url",MainActivity.DEFAULT_HA_URL);
         String token=prefs.getString("ha_token","");
         if(base.isEmpty()||token.isEmpty()) { frame=null; return; }
         try {
@@ -74,7 +77,12 @@ final class JellyfinDisplay {
                         while(Math.max(opts.outWidth,opts.outHeight)/sample>1200) sample*=2;
                         opts.inJustDecodeBounds=false;opts.inSampleSize=sample;
                         Bitmap bm=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
-                        if(bm!=null) {cachedBitmap=bm;cachedUrl=imageUrl;cachedColor=accent(bm);}
+                        if(bm!=null) {
+                            cachedColor=accent(bm);
+                            cachedBitmap=blurredBackground(bm);
+                            if(cachedBitmap!=bm) bm.recycle();
+                            cachedUrl=imageUrl;
+                        }
                     } catch(Exception ignored) {}
                 }
             }
@@ -101,6 +109,39 @@ final class JellyfinDisplay {
             }
         } finally {c.disconnect();}
     }
+    // Blur once per new artwork on the background worker, never per screen redraw.
+    private static Bitmap blurredBackground(Bitmap source) {
+        float factor=160f/Math.max(source.getWidth(),source.getHeight());
+        int w=Math.max(1,Math.round(source.getWidth()*factor));
+        int h=Math.max(1,Math.round(source.getHeight()*factor));
+        Bitmap small=Bitmap.createScaledBitmap(source,w,h,true);
+        int[] pixels=new int[w*h], temp=new int[w*h];
+        small.getPixels(pixels,0,w,0,0,w,h);
+        if(small!=source) small.recycle();
+        int radius=Math.max(2,Math.round(Math.min(w,h)*.085f));
+        for(int pass=0;pass<3;pass++) {
+            for(int y=0;y<h;y++) for(int x=0;x<w;x++) {
+                int r=0,g=0,b=0;
+                for(int k=-radius;k<=radius;k++) {
+                    int c=pixels[y*w+Math.max(0,Math.min(w-1,x+k))];
+                    r+=Color.red(c);g+=Color.green(c);b+=Color.blue(c);
+                }
+                int n=2*radius+1;
+                temp[y*w+x]=Color.rgb(r/n,g/n,b/n);
+            }
+            for(int y=0;y<h;y++) for(int x=0;x<w;x++) {
+                int r=0,g=0,b=0;
+                for(int k=-radius;k<=radius;k++) {
+                    int c=temp[Math.max(0,Math.min(h-1,y+k))*w+x];
+                    r+=Color.red(c);g+=Color.green(c);b+=Color.blue(c);
+                }
+                int n=2*radius+1;
+                pixels[y*w+x]=Color.rgb(r/n,g/n,b/n);
+            }
+        }
+        return Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888);
+    }
+
     private static int accent(Bitmap b) {
         long r=0,g=0,bl=0,n=0;
         for(int y=0;y<12;y++) for(int x=0;x<12;x++) {
@@ -116,13 +157,15 @@ final class JellyfinDisplay {
         return Color.HSVToColor(hsv);
     }
     private void text(Canvas c,String s,float x,float y,float max,float size,int color,boolean bold) {
-        p.setShader(null);p.setColor(color);p.setTextAlign(Paint.Align.LEFT);
+        p.setShader(null);p.setColor(color);p.setTextAlign(Paint.Align.CENTER);
         p.setTypeface(Typeface.create("sans-serif",bold?Typeface.BOLD:Typeface.NORMAL));
         p.setTextSize(size);
         float measured=p.measureText(s);
         if(measured>max&&measured>0)p.setTextSize(Math.max(size*.55f,size*max/measured));
         if(p.measureText(s)>max) s=android.text.TextUtils.ellipsize(s,new android.text.TextPaint(p),max,android.text.TextUtils.TruncateAt.END).toString();
+        p.setShadowLayer(5,0,2,Color.BLACK);
         c.drawText(s,x,y,p);
+        p.clearShadowLayer();
     }
     private String time(double seconds) {
         long s=Math.max(0,(long)seconds);
@@ -131,35 +174,53 @@ final class JellyfinDisplay {
     boolean draw(Canvas c,int w,int h) {
         Frame f=frame;
         if(f==null||SystemClock.elapsedRealtime()-f.received>15000)return false;
-        int dark=Color.rgb(Color.red(f.accent)/7,Color.green(f.accent)/7,Color.blue(f.accent)/7);
-        p.setShader(new LinearGradient(0,0,w,h,Color.BLACK,dark,Shader.TileMode.CLAMP));
-        c.drawRect(0,0,w,h,p);p.setShader(null);
-        float pad=Math.min(w,h)*.07f;
-        boolean landscape=w>=h;
-        float left=pad, right=landscape?w*.54f-pad:w-pad, top=landscape?h*.23f:h*.62f;
         float size=Math.min(w,h);
         if(f.cover!=null) {
-            float aw=landscape?w*.46f-pad*1.2f:w-pad*2;
-            float ah=landscape?h-pad*2:h*.52f;
-            float scale=Math.min(aw/f.cover.getWidth(),ah/f.cover.getHeight());
+            // Center crop fills every pixel, with no black bars or distorted aspect ratio.
+            float scale=Math.max((float)w/f.cover.getWidth(),(float)h/f.cover.getHeight());
             float bw=f.cover.getWidth()*scale,bh=f.cover.getHeight()*scale;
-            float x=landscape?w*.54f+(aw-bw)/2:(w-bw)/2;
-            float y=landscape?(h-bh)/2:pad*.5f+(ah-bh)/2;
-            p.setColor(Color.WHITE);
-            c.drawBitmap(f.cover,null,new RectF(x,y,x+bw,y+bh),p);
+            p.setShader(null);p.setColor(Color.WHITE);
+            c.drawBitmap(f.cover,null,new RectF((w-bw)/2,(h-bh)/2,(w+bw)/2,(h+bh)/2),p);
+            p.setColor(0x87000000);
+            c.drawRect(0,0,w,h,p);
+        } else {
+            int dark=Color.rgb(Color.red(f.accent)/7,Color.green(f.accent)/7,Color.blue(f.accent)/7);
+            p.setShader(new LinearGradient(0,0,w,h,Color.BLACK,dark,Shader.TileMode.CLAMP));
+            c.drawRect(0,0,w,h,p);p.setShader(null);
         }
-        float width=right-left;
-        text(c,f.paused?"PAUSIERT  ·  JELLYFIN":"WIEDERGABE  ·  JELLYFIN",left,top,width,size*.028f,f.accent,true);
-        text(c,f.title,left,top+size*.095f,width,size*.073f,f.accent,true);
-        text(c,f.sub,left,top+size*.15f,width,size*.034f,Color.LTGRAY,false);
-        text(c,f.episode,left,top+size*.215f,width,size*.047f,Color.WHITE,true);
-        float y=top+size*.265f;
+        float pad=size*.055f;
+        p.setShader(null);p.setColor(Color.WHITE);
+        p.setTextAlign(Paint.Align.RIGHT);
+        p.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));
+        p.setTextSize(size*.095f);
+        p.setShadowLayer(5,0,2,Color.BLACK);
+        c.drawText(clockFormat.format(new Date()),w-pad,pad-p.ascent(),p);
+        p.clearShadowLayer();
+
+        boolean hasEpisode=!f.episode.isEmpty();
+        float cx=w/2f, max=w*.86f;
+        float statusY=h/2f-(hasEpisode?.20f:.145f)*size;
+        text(c,f.paused?"PAUSIERT  ·  JELLYFIN":"WIEDERGABE  ·  JELLYFIN",cx,statusY,max,size*.034f,Color.WHITE,true);
+        float titleY=statusY+size*.135f;
+        text(c,f.title,cx,titleY,max,size*.112f,f.accent,true);
+        float lastY=titleY;
+        if(!f.sub.isEmpty()) {
+            lastY=titleY+size*.068f;
+            text(c,f.sub,cx,lastY,max,size*.045f,Color.WHITE,false);
+        }
+        if(hasEpisode) {
+            lastY+=size*.085f;
+            text(c,f.episode,cx,lastY,max,size*.065f,Color.WHITE,true);
+        }
         if(f.duration>0) {
+            float width=Math.min(w*.62f,size*1.35f),left=cx-width/2,right=cx+width/2;
+            float y=lastY+size*.07f;
             double pos=f.position+(f.paused?0:(SystemClock.elapsedRealtime()-f.received)/1000.0);
             pos=Math.max(0,Math.min(f.duration,pos));
-            p.setColor(Color.rgb(65,65,65));c.drawRoundRect(left,y,right,y+size*.007f,size*.005f,size*.005f,p);
-            p.setColor(f.accent);c.drawRoundRect(left,y,left+(float)(width*pos/f.duration),y+size*.007f,size*.005f,size*.005f,p);
-            text(c,time(pos)+"  /  "+time(f.duration),left,y+size*.047f,width,size*.031f,Color.LTGRAY,false);
+            float thick=size*.009f;
+            p.setColor(0x66ffffff);c.drawRoundRect(left,y,right,y+thick,thick,thick,p);
+            p.setColor(f.accent);c.drawRoundRect(left,y,left+(float)(width*pos/f.duration),y+thick,thick,thick,p);
+            text(c,time(pos)+"  /  "+time(f.duration),cx,y+size*.065f,max,size*.038f,Color.WHITE,false);
         }
         return true;
     }

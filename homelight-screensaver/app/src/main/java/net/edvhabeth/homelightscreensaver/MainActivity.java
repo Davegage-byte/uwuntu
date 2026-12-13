@@ -23,6 +23,7 @@ import android.widget.Toast;
 
 public class MainActivity extends Activity {
     public static final String PREFS = "homelight_screensaver";
+    public static final String DEFAULT_HA_URL = "http://192.168.0.86:8123";
     public static final String KEY_ENABLED = "enabled";
     public static final String KEY_KEEP_AWAKE = "keep_awake";
     public static final String KEY_TIMEOUT_SECONDS = "timeout_seconds";
@@ -119,7 +120,7 @@ public class MainActivity extends Activity {
         root.addView(mediaButton, matchWrap(0, dp(12)));
 
         TextView note = new TextView(this);
-        note.setText("Version 0.1.2 • Jellyfin • Standard: 60 Sekunden");
+        note.setText("Version 0.1.3 • Jellyfin • Standard: 60 Sekunden");
         note.setTextSize(13);
         note.setTextColor(Color.GRAY);
         root.addView(note, matchWrap(0, 0));
@@ -137,9 +138,9 @@ public class MainActivity extends Activity {
         form.setPadding(dp(20), dp(12), dp(20), dp(8));
         EditText url = new EditText(this);
         url.setSingleLine(true);
-        url.setHint("https://homeassistant.example");
+        url.setHint(DEFAULT_HA_URL);
         url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        url.setText(prefs.getString("ha_url", ""));
+        url.setText(prefs.getString("ha_url", DEFAULT_HA_URL));
         form.addView(url);
         EditText token = new EditText(this);
         token.setSingleLine(true);
@@ -150,6 +151,53 @@ public class MainActivity extends Activity {
         TextView info = new TextView(this);
         info.setText("Nur auf diesem Gerät gespeichert. HTTPS empfohlen; HTTP ausschließlich im vertrauenswürdigen Heimnetz verwenden. Ohne Verbindung bleibt die Uhr aktiv.");
         form.addView(info);
+        Button check = new Button(this);
+        check.setText("Verbindung testen");
+        form.addView(check);
+        TextView result = new TextView(this);
+        result.setTextSize(15);
+        form.addView(result);
+        check.setOnClickListener(v -> {
+            String u = url.getText().toString().trim().replaceAll("/+$", "");
+            String t = token.getText().toString().trim();
+            if (!validConnection(u,t)) {
+                result.setTextColor(Color.rgb(180,45,30));
+                result.setText("Bitte gültige Adresse und Token eingeben.");
+                return;
+            }
+            check.setEnabled(false);
+            result.setTextColor(Color.DKGRAY);
+            result.setText("Verbindung wird geprüft …");
+            new Thread(() -> {
+                String message;
+                boolean ok=false;
+                java.net.HttpURLConnection connection=null;
+                try {
+                    connection=(java.net.HttpURLConnection)new java.net.URL(u+"/api/states/media_player.davegage_shield_6").openConnection();
+                    connection.setConnectTimeout(5000);
+                    connection.setReadTimeout(5000);
+                    connection.setInstanceFollowRedirects(false);
+                    connection.setRequestProperty("Authorization","Bearer "+t);
+                    int code=connection.getResponseCode();
+                    if(code==200) {
+                        ok=true;message="Verbunden – Token und Shield-Entität funktionieren.";
+                    } else if(code==401||code==403) message="Zugriff verweigert – bitte Token prüfen.";
+                    else if(code==404) message="Shield-Entität nicht gefunden – Jellyfin-Integration prüfen.";
+                    else message="Home Assistant antwortet mit HTTP "+code+".";
+                } catch(Exception ex) {
+                    message="Home Assistant nicht erreichbar – Adresse und WLAN prüfen.";
+                } finally {
+                    if(connection!=null) connection.disconnect();
+                }
+                final String msg=message; final boolean success=ok;
+                runOnUiThread(() -> {
+                    if(isFinishing()||isDestroyed()) return;
+                    result.setTextColor(success?Color.rgb(20,120,55):Color.rgb(180,45,30));
+                    result.setText(msg);
+                    check.setEnabled(true);
+                });
+            },"ha-connection-test").start();
+        });
         new AlertDialog.Builder(this).setTitle("Jellyfin auf Davegage Shield")
             .setView(form).setNegativeButton("Abbrechen", null)
             .setNeutralButton("Deaktivieren", (d,w) -> {
@@ -159,11 +207,7 @@ public class MainActivity extends Activity {
                 String u = url.getText().toString().trim().replaceAll("/+$", "");
                 String t = token.getText().toString().trim();
                 try {
-                    java.net.URI parsed = new java.net.URI(u);
-                    if (!("http".equalsIgnoreCase(parsed.getScheme()) || "https".equalsIgnoreCase(parsed.getScheme()))
-                        || parsed.getHost() == null || parsed.getUserInfo() != null
-                        || parsed.getQuery() != null || parsed.getFragment() != null || t.isEmpty())
-                        throw new IllegalArgumentException();
+                    if (!validConnection(u,t)) throw new IllegalArgumentException();
                     prefs.edit().putString("ha_url", u).putString("ha_token", t).apply();
                     refreshService();
                     Toast.makeText(this, "Gespeichert – beim nächsten Screensaver-Aufruf aktiv", Toast.LENGTH_LONG).show();
@@ -171,6 +215,15 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "Bitte gültige HA-Adresse und Token eingeben", Toast.LENGTH_LONG).show();
                 }
             }).show();
+    }
+
+    private boolean validConnection(String u,String t) {
+        try {
+            java.net.URI parsed=new java.net.URI(u);
+            return ("http".equalsIgnoreCase(parsed.getScheme())||"https".equalsIgnoreCase(parsed.getScheme()))
+                && parsed.getHost()!=null && parsed.getUserInfo()==null
+                && parsed.getQuery()==null && parsed.getFragment()==null && !t.isEmpty();
+        } catch(Exception e) { return false; }
     }
 
     private void bindListeners() {

@@ -1,0 +1,2 @@
+HomeLight Screensaver 0.1.3
+Centered media text, heavily blurred full-screen artwork, dimming, large clock top right, default editable local HA address and connection test. No access token embedded. Original idle clock unchanged.
