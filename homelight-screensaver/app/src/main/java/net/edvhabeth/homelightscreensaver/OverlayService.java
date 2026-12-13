@@ -314,6 +314,33 @@ public class OverlayService extends Service {
     private class ScreenSaverView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
         private JellyfinDisplay media;
+        private boolean clockGesture, clockTapValid;
+        private float touchX,touchY;
+        boolean handleSaverTouch(MotionEvent event) {
+            int action=event.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN) {
+                touchX=event.getX();touchY=event.getY();
+                clockGesture=media!=null&&media.isClockHit(touchX,touchY);
+                clockTapValid=clockGesture;
+            } else if(action==MotionEvent.ACTION_MOVE&&clockGesture) {
+                int slop=android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                if(Math.hypot(event.getX()-touchX,event.getY()-touchY)>slop)clockTapValid=false;
+            } else if(action==MotionEvent.ACTION_POINTER_DOWN&&clockGesture) {
+                clockTapValid=false;
+            } else if(action==MotionEvent.ACTION_UP) {
+                if(clockGesture) {
+                    if(clockTapValid&&media!=null&&media.isClockHit(event.getX(),event.getY())) {
+                        media.toggleProgress();
+                        invalidate();
+                    }
+                } else handler.post(OverlayService.this::hideScreensaver);
+                clockGesture=false;clockTapValid=false;
+            } else if(action==MotionEvent.ACTION_CANCEL) {
+                if(!clockGesture)handler.post(OverlayService.this::hideScreensaver);
+                clockGesture=false;clockTapValid=false;
+            }
+            return true;
+        }
         private final SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm", Locale.getDefault());
 
         ScreenSaverView() {
