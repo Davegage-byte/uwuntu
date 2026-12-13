@@ -1,0 +1,38 @@
+name: Ambilight 1.2 foreground service DEX
+on:
+  push:
+    branches:
+      - chatgpt-ambilight-12-foreground
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile isolated Android service
+        working-directory: ambilight-foreground
+        shell: bash
+        run: |
+          set -euxo pipefail
+          SDK="${ANDROID_HOME:?}"
+          BT="$SDK/build-tools/35.0.0"
+          API="$SDK/platforms/android-35/android.jar"
+          mkdir -p out/classes out/dex
+          javac -encoding UTF-8 -source 8 -target 8 -classpath "$API" -d out/classes *.java
+          jar cf out/addon.jar -C out/classes .
+          "$BT/d8" --min-api 21 --lib "$API" --output out/dex out/addon.jar
+          cp out/dex/classes.dex classes2.dex
+          "$BT/dexdump" -h classes2.dex > out/dexdump.txt
+          javap -constants -classpath "$API" 'android.R$attr' | grep -E 'foregroundServiceType|exported' > out/attrs.txt
+          cat out/attrs.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ambilight-foreground-dex
+          path: |
+            ambilight-foreground/classes2.dex
+            ambilight-foreground/out/attrs.txt
+          if-no-files-found: error
