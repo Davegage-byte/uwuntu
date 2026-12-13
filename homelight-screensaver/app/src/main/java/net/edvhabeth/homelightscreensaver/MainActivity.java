@@ -120,7 +120,7 @@ public class MainActivity extends Activity {
         root.addView(mediaButton, matchWrap(0, dp(12)));
 
         TextView note = new TextView(this);
-        note.setText("Version 0.1.4 • Jellyfin • Standard: 60 Sekunden");
+        note.setText("Version 0.1.5 • Jellyfin • Standard: 60 Sekunden");
         note.setTextSize(13);
         note.setTextColor(Color.GRAY);
         root.addView(note, matchWrap(0, 0));
@@ -173,16 +173,22 @@ public class MainActivity extends Activity {
                 boolean ok=false;
                 java.net.HttpURLConnection connection=null;
                 try {
-                    connection=(java.net.HttpURLConnection)new java.net.URL(u+"/api/states/media_player.davegage_shield_6").openConnection();
+                    connection=(java.net.HttpURLConnection)new java.net.URL(u+"/api/").openConnection();
                     connection.setConnectTimeout(5000);
                     connection.setReadTimeout(5000);
                     connection.setInstanceFollowRedirects(false);
                     connection.setRequestProperty("Authorization","Bearer "+t);
                     int code=connection.getResponseCode();
                     if(code==200) {
-                        ok=true;message="Verbunden – Token und Shield-Entität funktionieren.";
+                        ok=true;
+                        try {
+                            int count=JellyfinDisplay.discover(u,t).length;
+                            message=count>0?"Verbunden – "+count+" Jellyfin-Shield-Entität(en) gefunden.":"Verbunden – noch keine Jellyfin-Shield-Entität gefunden.";
+                        } catch(Exception ex) {
+                            message="Verbunden – automatische Jellyfin-Erkennung fehlgeschlagen.";
+                        }
                     } else if(code==401||code==403) message="Zugriff verweigert – bitte Token prüfen.";
-                    else if(code==404) message="Shield-Entität nicht gefunden – Jellyfin-Integration prüfen.";
+                    else if(code==404) message="Home Assistant API nicht gefunden – Adresse prüfen.";
                     else message="Home Assistant antwortet mit HTTP "+code+".";
                 } catch(Exception ex) {
                     message="Home Assistant nicht erreichbar – Adresse und WLAN prüfen.";
