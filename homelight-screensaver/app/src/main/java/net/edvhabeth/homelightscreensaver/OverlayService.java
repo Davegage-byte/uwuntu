@@ -351,11 +351,6 @@ public class OverlayService extends Service {
                 return;
             }
 
-            if (media != null && media.draw(canvas, w, h)) {
-                postInvalidateDelayed(250);
-                return;
-            }
-
             String time = timeFormat.format(new Date());
             float density = getResources().getDisplayMetrics().density;
             float textSize = Math.min(w, h) * 0.23f;
@@ -381,7 +376,8 @@ public class OverlayService extends Service {
             float y = minY + (maxY - minY) * sy;
 
             canvas.drawText(time, x, y, paint);
-            postInvalidateDelayed(50);
+            long interval=media!=null?media.draw(canvas,w,h):50L;
+            postInvalidateDelayed(interval);
         }
     }
 }

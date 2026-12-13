@@ -16,7 +16,29 @@ final class JellyfinDisplay {
     private static final String[] ENTITIES = {"media_player.davegage_shield_6", "media_player.davegage_shield_7"};
     private final SharedPreferences prefs;
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
-    private volatile Frame frame;
+    private static final long HOLD_MS=30000L;
+    private static final long FADE_MS=2000L;
+    // Worker publishes one immutable snapshot; the UI alone controls the fade.
+    private static final class Playback {
+        final Frame frame;
+        final long missingSince;
+        Playback(Frame frame,long missingSince) {this.frame=frame;this.missingSince=missingSince;}
+    }
+    private volatile Playback playback=new Playback(null,-1);
+    private Frame displayed;
+    private long frozenAt=-1;
+    private float fromAlpha=0f,targetAlpha=0f;
+    private long transitionStart=0L;
+    private float alphaAt(long now) {
+        float t=Math.max(0f,Math.min(1f,(now-transitionStart)/(float)FADE_MS));
+        t=t*t*(3f-2f*t);
+        return fromAlpha+(targetAlpha-fromAlpha)*t;
+    }
+    private void markMissing() {
+        Playback old=playback;
+        if(old.frame!=null&&old.missingSince<0)
+            playback=new Playback(old.frame,SystemClock.elapsedRealtime());
+    }
     private String cachedUrl = "";
     private Bitmap cachedBitmap;
     private int cachedColor = Color.rgb(125,170,205);
@@ -37,11 +59,11 @@ final class JellyfinDisplay {
     }
     JellyfinDisplay(SharedPreferences prefs) { this.prefs=prefs; }
     void start() { worker.scheduleWithFixedDelay(this::poll,0,3,TimeUnit.SECONDS); }
-    void close() { worker.shutdownNow(); frame=null; }
+    void close() { worker.shutdownNow(); playback=new Playback(null,-1); }
     private void poll() {
         String base=prefs.getString("ha_url",MainActivity.DEFAULT_HA_URL);
         String token=prefs.getString("ha_token","");
-        if(base.isEmpty()||token.isEmpty()) { frame=null; return; }
+        if(base.isEmpty()||token.isEmpty()) { playback=new Playback(null,-1); return; }
         try {
             JSONObject active=null;
             for(String entity:ENTITIES) {
@@ -52,7 +74,7 @@ final class JellyfinDisplay {
                     if("paused".equals(s)&&active==null) active=state;
                 } catch(Exception ignored) {}
             }
-            if(active==null) {frame=null;return;}
+            if(active==null) {markMissing();return;}
             JSONObject a=active.getJSONObject("attributes");
             String title=a.optString("media_series_title","").trim();
             String item=a.optString("media_title","").trim();
@@ -63,7 +85,7 @@ final class JellyfinDisplay {
                 if(a.has("media_episode")&&!a.isNull("media_episode")) sub+=(sub.isEmpty()?"":"  ·  ")+"Folge "+a.optString("media_episode");
                 episode=item;
             }
-            if(title.isEmpty()||"null".equals(title)) {frame=null;return;}
+            if(title.isEmpty()||"null".equals(title)) {markMissing();return;}
             String path=a.optString("entity_picture","");
             if(path.startsWith("/api/media_player_proxy/")) {
                 String imageUrl=base+path;
@@ -93,8 +115,8 @@ final class JellyfinDisplay {
                 long millis=java.time.Instant.parse(a.optString("media_position_updated_at")).toEpochMilli();
                 pos+=Math.max(0,Math.min(30,(System.currentTimeMillis()-millis)/1000.0));
             } catch(Exception ignored) {}
-            frame=new Frame(title,sub,episode,paused,pos,dur,image,image==null?Color.rgb(125,170,205):cachedColor);
-        } catch(Exception ignored) {frame=null;}
+            playback=new Playback(new Frame(title,sub,episode,paused,pos,dur,image,image==null?Color.rgb(125,170,205):cachedColor),-1);
+        } catch(Exception ignored) {markMissing();}
     }
     private static byte[] read(String url,String token,int max) throws Exception {
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
@@ -171,10 +193,46 @@ final class JellyfinDisplay {
         long s=Math.max(0,(long)seconds);
         return s>=3600?String.format(Locale.ROOT,"%d:%02d:%02d",s/3600,(s/60)%60,s%60):String.format(Locale.ROOT,"%d:%02d",s/60,s%60);
     }
-    boolean draw(Canvas c,int w,int h) {
-        Frame f=frame;
-        if(f==null||SystemClock.elapsedRealtime()-f.received>15000)return false;
+    // Draw over the original clock. Alpha compositing fades both views at once.
+    // Returns a suitable redraw interval; full-speed only during transitions.
+    long draw(Canvas c,int w,int h) {
+        long now=SystemClock.elapsedRealtime();
+        Playback snapshot=playback;
+        Frame current=snapshot.frame;
+        long missing=snapshot.missingSince;
+        // Bound stale data even if the network worker is blocked.
+        if(current!=null&&missing<0&&now-current.received>6000)
+            missing=current.received+6000;
+        boolean show=current!=null&&(missing<0||now-missing<HOLD_MS);
+        if(show) {
+            displayed=current;
+            frozenAt=missing;
+        } else if(displayed!=null&&frozenAt<0) {
+            frozenAt=missing>=0?missing:now;
+        }
+        float desired=show?1f:0f;
+        if(desired!=targetAlpha) {
+            fromAlpha=alphaAt(now);
+            targetAlpha=desired;
+            transitionStart=now;
+        }
+        float alpha=alphaAt(now);
+        if(alpha<=0f&&targetAlpha==0f) {
+            displayed=null;
+            return 50L;
+        }
+        if(displayed!=null&&alpha>0f) {
+            int layer=-1;
+            if(alpha<1f) layer=c.saveLayerAlpha(0f,0f,w,h,Math.round(alpha*255));
+            drawMedia(c,w,h,displayed,now,frozenAt);
+            if(layer!=-1)c.restoreToCount(layer);
+        }
+        return now-transitionStart<FADE_MS?33L:250L;
+    }
+
+    private void drawMedia(Canvas c,int w,int h,Frame f,long now,long freezeAt) {
         float size=Math.min(w,h);
+        c.drawColor(Color.BLACK);
         if(f.cover!=null) {
             // Center crop fills every pixel, with no black bars or distorted aspect ratio.
             float scale=Math.max((float)w/f.cover.getWidth(),(float)h/f.cover.getHeight());
@@ -198,30 +256,29 @@ final class JellyfinDisplay {
         p.clearShadowLayer();
 
         boolean hasEpisode=!f.episode.isEmpty();
-        float cx=w/2f, max=w*.86f;
-        float statusY=h/2f-(hasEpisode?.20f:.145f)*size;
-        text(c,f.paused?"PAUSIERT  ·  JELLYFIN":"WIEDERGABE  ·  JELLYFIN",cx,statusY,max,size*.034f,Color.WHITE,true);
-        float titleY=statusY+size*.135f;
-        text(c,f.title,cx,titleY,max,size*.112f,f.accent,true);
+        float cx=w/2f, max=w*.92f;
+        float statusY=h/2f-(hasEpisode?.25f:.185f)*size;
+        text(c,f.paused?"PAUSIERT  ·  JELLYFIN":"WIEDERGABE  ·  JELLYFIN",cx,statusY,max,size*.044f,Color.WHITE,true);
+        float titleY=statusY+size*.165f;
+        text(c,f.title,cx,titleY,max,size*.148f,f.accent,true);
         float lastY=titleY;
         if(!f.sub.isEmpty()) {
-            lastY=titleY+size*.068f;
-            text(c,f.sub,cx,lastY,max,size*.045f,Color.WHITE,false);
+            lastY=titleY+size*.085f;
+            text(c,f.sub,cx,lastY,max,size*.059f,Color.WHITE,false);
         }
         if(hasEpisode) {
-            lastY+=size*.085f;
-            text(c,f.episode,cx,lastY,max,size*.065f,Color.WHITE,true);
+            lastY+=size*.105f;
+            text(c,f.episode,cx,lastY,max,size*.085f,Color.WHITE,true);
         }
         if(f.duration>0) {
-            float width=Math.min(w*.62f,size*1.35f),left=cx-width/2,right=cx+width/2;
-            float y=lastY+size*.07f;
-            double pos=f.position+(f.paused?0:(SystemClock.elapsedRealtime()-f.received)/1000.0);
+            float width=Math.min(w*.78f,size*1.6f),left=cx-width/2,right=cx+width/2;
+            float y=lastY+size*.078f;
+            double pos=f.position+(f.paused?0:Math.max(0,(freezeAt>=0?freezeAt:now)-f.received)/1000.0);
             pos=Math.max(0,Math.min(f.duration,pos));
-            float thick=size*.009f;
+            float thick=size*.013f;
             p.setColor(0x66ffffff);c.drawRoundRect(left,y,right,y+thick,thick,thick,p);
             p.setColor(f.accent);c.drawRoundRect(left,y,left+(float)(width*pos/f.duration),y+thick,thick,thick,p);
-            text(c,time(pos)+"  /  "+time(f.duration),cx,y+size*.065f,max,size*.038f,Color.WHITE,false);
+            text(c,time(pos)+"  /  "+time(f.duration),cx,y+size*.077f,max,size*.050f,Color.WHITE,false);
         }
-        return true;
     }
 }

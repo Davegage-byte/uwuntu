@@ -120,7 +120,7 @@ public class MainActivity extends Activity {
         root.addView(mediaButton, matchWrap(0, dp(12)));
 
         TextView note = new TextView(this);
-        note.setText("Version 0.1.3 • Jellyfin • Standard: 60 Sekunden");
+        note.setText("Version 0.1.4 • Jellyfin • Standard: 60 Sekunden");
         note.setTextSize(13);
         note.setTextColor(Color.GRAY);
         root.addView(note, matchWrap(0, 0));
