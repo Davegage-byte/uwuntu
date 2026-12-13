@@ -1,0 +1,2 @@
+HomeLight Screensaver 0.1.2
+Original 0.1.1 clock and overlay retained. Jellyfin display polls the two Davegage Shield Home Assistant players only while the overlay is visible. Configure HA URL and long-lived access token locally in the app; no credentials included. HTTPS recommended. Stops or connection loss return to the original clock. This debug APK may require uninstalling the previous debug-signed version.
